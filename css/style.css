@@ -56,3 +56,6 @@ input[type=text]{font:inherit;width:100%;padding:.6em;border-radius:12px;border:
 .padwrap{display:flex;justify-content:center;margin:8px 0}
 .pad{width:min(300px,80vw);height:min(300px,80vw);background:#fff;border:3px solid var(--line);border-radius:14px;touch-action:none;
   background-image:linear-gradient(var(--line) 1px,transparent 1px),linear-gradient(90deg,var(--line) 1px,transparent 1px);background-size:50% 50%;background-position:center}
+
+.speed{color:#ff9800;font-weight:900;min-height:1.4em}
+.shoprow{display:flex;align-items:center;gap:10px}.shoprow .em{font-size:2.2rem}.shoprow small{display:block;opacity:.75}
