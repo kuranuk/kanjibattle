@@ -18,7 +18,7 @@ const HEROES = ["🧒", "👦", "👧", "🧙", "🦸", "🥷"];
 const K = KANJI_GRADE3;
 
 // ---------- save data ----------
-function freshSave() { return { name: "", hero: "🧒", exp: 0, stars: {}, mastery: {}, coins: 0, weapon: 0, armor: 0, potions: 0 }; }
+function freshSave() { return { name: "", hero: "🧒", exp: 0, stars: {}, mastery: {}, coins: 0, weapon: 0, armor: 0, potions: 0, wr: {}, badges: {} }; }
 const WEAPONS = [
   { name: "木のぼう", em: "🪵", atk: 0, cost: 0 }, { name: "木の剣", em: "🗡️", atk: 4, cost: 30 },
   { name: "鉄の剣", em: "⚔️", atk: 8, cost: 90 }, { name: "ほのおの剣", em: "🔥", atk: 13, cost: 200 },
@@ -37,6 +37,9 @@ const levelOf = exp => Math.floor(Math.sqrt(exp / 40)) + 1;
 const maxHp = () => Math.min(5, 3 + Math.floor((levelOf(save.exp) - 1) / 3)) + ARMORS[save.armor].hp;
 const m = id => save.mastery[id] || (save.mastery[id] = { ok: 0, ng: 0, streak: 0 });
 const mastered = id => m(id).streak >= 2;
+const readOk = id => m(id).ok >= 2 && m(id).streak >= 1; // よみが ある程度 できた
+const wr = id => save.wr[id] || (save.wr[id] = { ok: 0, ng: 0, last: null });
+const TEST_SIZE = 10, TEST_UNLOCK = 10, TEST_PASS = 8;
 const unlocked = i => i === 0 || (save.stars[i - 1] || 0) > 0;
 
 // ---------- helpers ----------
@@ -101,6 +104,14 @@ function mapScreen() {
       el("div", { class: "meter exp" }, el("i", { style: `width:${Math.min(100, (save.exp - base) / (next - base) * 100)}%` })),
       el("div", { class: "center", style: "font-size:.85rem;margin-top:6px" }, `おぼえた かんじ ${total} / ${K.length}`)),
     el("h2", {}, "ぼうけんの ちず"), grid,
+    el("h2", {}, "✏️ かきとりテスト"),
+    el("div", { class: "center", style: "font-size:.8rem" }, `ステージの かんじを ${TEST_UNLOCK}こ 「よめた」 になると テストに ちょうせんできるよ`),
+    el("div", { class: "map" }, STAGES.map((s, i) => {
+      const n = readyIds(i).length, open = n >= TEST_UNLOCK;
+      return el("button", { class: "ghost", disabled: open ? null : "", onclick: () => writeTestScreen(i) },
+        `${i + 1}. ${s.name}`, el("small", { style: "display:block;font-weight:400" },
+          save.badges[i] ? "🏅 ごうかく！" : open ? "テストに ちょうせん！" : `よめた ${n} / ${TEST_UNLOCK}`));
+    })),
     el("div", { class: "bar" },
       el("button", { class: "sub", onclick: notebookScreen }, "📖 かんじノート"),
       el("button", { onclick: shopScreen }, "🛒 おみせ"),
@@ -111,7 +122,7 @@ function notebookScreen() {
   const items = K.map(k => {
     const s = m(k.id);
     const cls = s.streak >= 2 ? "m2" : s.ng > s.ok ? "weak" : s.ok + s.ng > 0 ? "m1" : "m0";
-    return el("div", { class: "k " + cls }, k.kanji, el("small", {}, k.reading));
+    return el("div", { class: "k " + cls }, k.kanji, el("small", {}, k.reading + (wr(k.id).last ? " ✏️" : "")));
   });
   show(el("div", { class: "stack" }, el("h2", {}, "📖 かんじノート"),
     el("div", { class: "center", style: "font-size:.8rem" }, "みどり=おぼえた  きいろ=れんしゅうちゅう  あか=にがて  うすい=まだ"),
@@ -139,6 +150,122 @@ function shopScreen(note = "") {
     el("button", { onclick: mapScreen }, "もどる")));
 }
 
+// ---------- 手書きの はんてい ----------
+const PAD = 300, GRID = 50, CELL = PAD / GRID, FONT = "'Hiragino Maru Gothic ProN','Yu Gothic','Noto Sans JP',sans-serif";
+function inkMask(ctx) { // キャンバスの インクを GRID×GRID の まとまりに
+  const d = ctx.getImageData(0, 0, PAD, PAD).data, pts = [];
+  let x0 = PAD, y0 = PAD, x1 = 0, y1 = 0;
+  for (let y = 0; y < PAD; y += 2) for (let x = 0; x < PAD; x += 2) if (d[(y * PAD + x) * 4 + 3] > 100) {
+    pts.push(x, y); if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+  }
+  return { pts, x0, y0, x1, y1 };
+}
+function toGrid(ink, scale, cx, cy) { // おおきさ・いちを そろえて マスに うつす
+  const g = new Uint8Array(GRID * GRID), ox = (ink.x0 + ink.x1) / 2, oy = (ink.y0 + ink.y1) / 2;
+  for (let i = 0; i < ink.pts.length; i += 2) {
+    const x = Math.floor((cx + (ink.pts[i] - ox) * scale) / CELL), y = Math.floor((cy + (ink.pts[i + 1] - oy) * scale) / CELL);
+    if (x >= 0 && y >= 0 && x < GRID && y < GRID) g[y * GRID + x] = 1;
+  }
+  return g;
+}
+function near(g, x, y, r) {
+  for (let j = Math.max(0, y - r); j <= Math.min(GRID - 1, y + r); j++)
+    for (let i = Math.max(0, x - r); i <= Math.min(GRID - 1, x + r); i++) if (g[j * GRID + i]) return true;
+  return false;
+}
+// かいた じと おてほんを くらべて {ok, p(かいた線が お手本の上), r(お手本を なぞれた わりあい)} を かえす
+function judgeKanji(userCtx, kanji, R = 2) {
+  const cv = document.createElement("canvas"); cv.width = cv.height = PAD;
+  const c = cv.getContext("2d"); c.fillStyle = "#000"; c.font = `260px ${FONT}`; c.textAlign = "center"; c.textBaseline = "middle";
+  c.fillText(kanji, 150, 160);
+  const t = inkMask(c), u = inkMask(userCtx);
+  if (u.pts.length < 60) return { ok: false, empty: true, p: 0, r: 0 };
+  const tSize = Math.max(t.x1 - t.x0, t.y1 - t.y0, 1), uSize = Math.max(u.x1 - u.x0, u.y1 - u.y0, 1);
+  const T = toGrid(t, 1, 150, 150), U = toGrid(u, tSize / uSize, 150, 150);
+  // お手本の 太い線は しんの 部分(中心)だけを 見る
+  const core = new Uint8Array(GRID * GRID);
+  for (let y = 0; y < GRID; y++) for (let x = 0; x < GRID; x++) if (T[y * GRID + x] && (x && y && x < GRID - 1 && y < GRID - 1) &&
+    T[y * GRID + x - 1] && T[y * GRID + x + 1] && T[(y - 1) * GRID + x] && T[(y + 1) * GRID + x]) core[y * GRID + x] = 1;
+  let uN = 0, uHit = 0, tN = 0, tHit = 0;
+  for (let y = 0; y < GRID; y++) for (let x = 0; x < GRID; x++) {
+    if (U[y * GRID + x]) { uN++; if (near(T, x, y, R)) uHit++; }
+    if (core[y * GRID + x]) { tN++; if (near(U, x, y, R)) tHit++; }
+  }
+  const p = uHit / Math.max(uN, 1), r = tHit / Math.max(tN, 1);
+  return { ok: p >= 0.8 && r >= 0.8, p, r };
+}
+// きりかえ用: キャンバス + ボタン。 opts: {msgEl, ctrlEl, onSubmit()->sec, onDone(ok, sec)}
+function writePad(k, { msgEl, ctrlEl, onSubmit, onDone }) {
+  const cv = el("canvas", { width: String(PAD), height: String(PAD), class: "pad" });
+  const ctx = cv.getContext("2d");
+  ctx.lineWidth = 12; ctx.lineCap = ctx.lineJoin = "round"; ctx.strokeStyle = "#3b2a1a";
+  let drawing = false, done = false;
+  const pos = e => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * PAD / r.width, (e.clientY - r.top) * PAD / r.height]; };
+  cv.onpointerdown = e => { if (done) return; drawing = true; cv.setPointerCapture(e.pointerId); ctx.beginPath(); ctx.moveTo(...pos(e)); ctx.lineTo(...pos(e)); ctx.stroke(); };
+  cv.onpointermove = e => { if (drawing) { ctx.lineTo(...pos(e)); ctx.stroke(); } };
+  cv.onpointerup = cv.onpointercancel = () => { drawing = false; };
+  const clr = el("button", { class: "ghost" }, "けす");
+  const go = el("button", { class: "sub" }, "かけた！ はんてい");
+  clr.onclick = () => ctx.clearRect(0, 0, PAD, PAD);
+  go.onclick = () => {
+    if (done) return;
+    const res = judgeKanji(ctx, k.kanji);
+    if (res.empty) { msgEl.textContent = "まだ なにも かいてないよ！"; msgEl.style.color = "var(--ng)"; return; }
+    done = true; const sec = onSubmit();
+    ctx.save(); ctx.globalAlpha = 0.35; ctx.fillStyle = res.ok ? "#2fb36b" : "#e8453c"; ctx.font = `260px ${FONT}`;
+    ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(k.kanji, 150, 160); ctx.restore();
+    if (res.ok) {
+      msgEl.textContent = `⭕ よく かけました！「${k.kanji}」`; msgEl.style.color = "var(--ok)";
+      ctrlEl.replaceChildren(); setTimeout(() => onDone(true, sec), 1100);
+    } else {
+      msgEl.textContent = `おしい！ おてほんは「${k.kanji}」。じぶんの じと くらべて みよう`; msgEl.style.color = "var(--ng)";
+      const okB = el("button", { style: "background:var(--ok);color:#fff;border-color:var(--ok)" }, "ほんとうは かけてた！");
+      const ngB = el("button", { style: "background:var(--ng);color:#fff;border-color:var(--ng)" }, "つぎへ");
+      okB.onclick = () => { okB.disabled = ngB.disabled = true; onDone(true, sec); };
+      ngB.onclick = () => { okB.disabled = ngB.disabled = true; onDone(false, sec); };
+      ctrlEl.replaceChildren(okB, ngB);
+    }
+  };
+  ctrlEl.replaceChildren(clr, go);
+  return el("div", { class: "padwrap" }, cv);
+}
+
+// ---------- かきとりテスト ----------
+const readyIds = si => STAGES[si].ids.filter(readOk);
+function writeTestScreen(si) {
+  const stage = STAGES[si];
+  const ids = shuffle(readyIds(si)).sort((a, b) => (wr(a).last === false ? 0 : 1) - (wr(b).last === false ? 0 : 1)).slice(0, TEST_SIZE);
+  const missed = []; let idx = 0, right = 0;
+  const msg = el("div", { class: "msg" }), ctrl = el("div", { class: "choices" }), box = el("div", { class: "q" });
+  const head = el("div", { class: "bar" });
+  function next() {
+    if (idx >= ids.length) return finish();
+    const k = K[ids[idx]];
+    head.replaceChildren(el("span", {}, `✏️ ${stage.name} かきとりテスト`), el("span", {}, `${idx + 1} / ${ids.length}`));
+    msg.textContent = "";
+    const pad = writePad(k, { msgEl: msg, ctrlEl: ctrl, onSubmit: () => 0,
+      onDone: ok => { const w = wr(k.id); ok ? (w.ok++, right++) : (w.ng++, missed.push(k)); w.last = ok; persist(); idx++; next(); } });
+    box.replaceChildren(el("div", { class: "prompt" }, "□に あてはまる かんじを かこう！"),
+      el("div", { class: "word" }, k.word.split(k.kanji).join("□")), el("div", {}, `（${k.reading}）`), pad);
+  }
+  function finish() {
+    const pass = right >= Math.ceil(ids.length * TEST_PASS / TEST_SIZE), first = pass && !save.badges[si];
+    const coin = right * 5 + (pass ? 30 : 0);
+    save.coins += coin; if (pass) save.badges[si] = true; persist(); (pass ? sfx.win : sfx.ng)();
+    show(el("div", { class: "stack center" },
+      el("h1", {}, pass ? "ごうかく！" : "ざんねん…"), el("div", { class: "hero-big" }, pass ? "🏅" : "📝"),
+      el("div", { style: "font-size:1.5rem;font-weight:900" }, `${right} / ${ids.length} もん せいかい`),
+      first ? el("div", { style: "color:var(--main);font-weight:900" }, `「${stage.name}」の かきとりバッジを ゲット！`) : null,
+      el("div", {}, `🪙 コイン +${coin}`),
+      missed.length ? el("div", { class: "card" }, "まちがえた かんじ:", el("div", { class: "list", style: "margin-top:6px" },
+        missed.map(k => el("div", { class: "k weak" }, k.kanji, el("small", {}, k.reading))))) : null,
+      el("button", { onclick: () => writeTestScreen(si) }, "もういちど テスト"),
+      el("button", { class: "sub", onclick: mapScreen }, "ちずに もどる")));
+  }
+  show(el("div", { class: "stack" }, head, box, msg, ctrl, el("button", { class: "ghost", onclick: mapScreen }, "やめる")));
+  next();
+}
+
 // ---------- battle ----------
 function pickQuestions(stage, n) {
   // にがてな かんじを おおめに えらぶ
@@ -147,7 +274,7 @@ function pickQuestions(stage, n) {
 }
 function makeQuestion(id) {
   const k = K[id], s = m(id);
-  if (s.streak >= 1 && Math.random() < 0.3) { // 書き取り
+  if (readOk(id) && Math.random() < 0.3) { // 書き取り
     return { id, write: true, prompt: "□に あてはまる かんじを かこう！",
       blank: k.word.split(k.kanji).join("□"), reading: k.reading };
   }
@@ -216,32 +343,10 @@ function battleScreen(si) {
   }
   function writeQuestion(q) {
     const k = K[q.id];
-    const cv = el("canvas", { width: "300", height: "300", class: "pad" });
-    const ctx = cv.getContext("2d");
-    ctx.lineWidth = 12; ctx.lineCap = ctx.lineJoin = "round"; ctx.strokeStyle = "#3b2a1a";
-    let drawing = false;
-    const pos = e => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * cv.width / r.width, (e.clientY - r.top) * cv.height / r.height]; };
-    cv.onpointerdown = e => { drawing = true; cv.setPointerCapture(e.pointerId); ctx.beginPath(); ctx.moveTo(...pos(e)); ctx.lineTo(...pos(e)); ctx.stroke(); };
-    cv.onpointermove = e => { if (drawing) { ctx.lineTo(...pos(e)); ctx.stroke(); } };
-    cv.onpointerup = cv.onpointercancel = () => { drawing = false; };
-    const clear = () => ctx.clearRect(0, 0, cv.width, cv.height);
-    const reveal = el("button", { class: "sub" }, "こたえを みる");
-    const clr = el("button", { class: "ghost" }, "けす");
+    const pad = writePad(k, { msgEl: msg, ctrlEl: choices, onSubmit: () => { locked = true; return stopTimer(); },
+      onDone: (ok, sec) => { const w = wr(q.id); ok ? w.ok++ : w.ng++; w.last = ok; resolve(q, ok, sec); } });
     qBox.replaceChildren(el("div", { class: "prompt" }, q.prompt),
-      el("div", { class: "word" }, q.blank), el("div", {}, `（${q.reading}）`),
-      el("div", { class: "padwrap" }, cv));
-    choices.replaceChildren(clr, reveal);
-    clr.onclick = clear;
-    reveal.onclick = () => {
-      if (locked) return; locked = true; const wsec = stopTimer();
-      ctx.save(); ctx.globalAlpha = 0.35; ctx.fillStyle = "#e8453c"; ctx.font = "260px 'Hiragino Maru Gothic ProN','Yu Gothic','Noto Sans JP',sans-serif";
-      ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(k.kanji, 150, 160); ctx.restore();
-      msg.textContent = `せいかいは「${k.kanji}」。じぶんの じと くらべて みよう！`; msg.style.color = "var(--ink)";
-      const okB = el("button", { style: "background:var(--ok)" }, "かけた！");
-      const ngB = el("button", { style: "background:var(--ng)" }, "ちがった…");
-      okB.onclick = ngB.onclick = e => { okB.disabled = ngB.disabled = true; resolve(q, e.currentTarget === okB, wsec); };
-      choices.replaceChildren(okB, ngB);
-    };
+      el("div", { class: "word" }, q.blank), el("div", {}, `（${q.reading}）`), pad);
   }
   function resolve(q, ok, sec = 99) {
     const s = m(q.id), k = K[q.id];
