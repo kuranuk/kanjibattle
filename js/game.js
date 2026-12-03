@@ -28,6 +28,7 @@ const ARMORS = [
   { name: "鉄のよろい", em: "🛡️", hp: 2, cost: 150 }, { name: "ゆうしゃのよろい", em: "👑", hp: 3, cost: 350 }];
 const POTION_COST = 20, POTION_MAX = 9;
 const MONSTER_HP = 300;
+const WRITE_RATE = 0.35; // バトル中、書き取り問題が出る わりあい
 let save = (() => {
   try { return { ...freshSave(), ...JSON.parse(localStorage.getItem(SAVE_KEY) || "{}") }; }
   catch { return freshSave(); }
@@ -274,11 +275,11 @@ function pickQuestions(stage, n) {
 }
 function makeQuestion(id) {
   const k = K[id], s = m(id);
-  if (readOk(id) && Math.random() < 0.3) { // 書き取り
+  if (Math.random() < WRITE_RATE) { // 書き取り(よみと ランダムに まぜる)
     return { id, write: true, prompt: "□に あてはまる かんじを かこう！",
       blank: k.word.split(k.kanji).join("□"), reading: k.reading };
   }
-  const kaki = s.streak >= 1 && Math.random() < 0.5; // よみ→かんじ
+  const kaki = Math.random() < 0.4; // よみ→かんじ
   const pool = shuffle(K.filter(o => o.id !== id && o.reading !== k.reading));
   const picks = [];
   // おなじ ながさの よみを ゆうせんして まぎらわしく する
