@@ -116,6 +116,10 @@ function pickQuestions(stage, n) {
 }
 function makeQuestion(id) {
   const k = K[id], s = m(id);
+  if (s.streak >= 1 && Math.random() < 0.3) { // 書き取り
+    return { id, write: true, prompt: "□に あてはまる かんじを かこう！",
+      blank: k.word.split(k.kanji).join("□"), reading: k.reading };
+  }
   const kaki = s.streak >= 1 && Math.random() < 0.5; // よみ→かんじ
   const pool = shuffle(K.filter(o => o.id !== id && o.reading !== k.reading));
   const picks = [];
@@ -147,6 +151,7 @@ function battleScreen(si) {
   function next() {
     locked = false; msg.textContent = "";
     const q = makeQuestion(queue[0]);
+    if (q.write) return writeQuestion(q);
     qBox.replaceChildren(el("div", { class: "prompt" }, q.prompt),
       q.kaki ? el("div", { class: "word", style: "font-size:2.2rem" }, q.big)
              : el("div", { class: "word" }, ...q.word.word.split(q.word.kanji).flatMap((p, i, a) => i < a.length - 1 ? [p, el("b", {}, q.word.kanji)] : [p])));
@@ -158,8 +163,42 @@ function battleScreen(si) {
   }
   function answer(q, o, btn) {
     if (locked) return; locked = true;
-    const s = m(q.id), k = K[q.id];
     [...choices.children].forEach((b, i) => { if (q.opts[i].ok) b.classList.add("right"); b.disabled = true; });
+    if (!o.ok) btn.classList.add("wrong");
+    resolve(q, o.ok);
+  }
+  function writeQuestion(q) {
+    const k = K[q.id];
+    const cv = el("canvas", { width: "300", height: "300", class: "pad" });
+    const ctx = cv.getContext("2d");
+    ctx.lineWidth = 12; ctx.lineCap = ctx.lineJoin = "round"; ctx.strokeStyle = "#3b2a1a";
+    let drawing = false;
+    const pos = e => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * cv.width / r.width, (e.clientY - r.top) * cv.height / r.height]; };
+    cv.onpointerdown = e => { drawing = true; cv.setPointerCapture(e.pointerId); ctx.beginPath(); ctx.moveTo(...pos(e)); ctx.lineTo(...pos(e)); ctx.stroke(); };
+    cv.onpointermove = e => { if (drawing) { ctx.lineTo(...pos(e)); ctx.stroke(); } };
+    cv.onpointerup = cv.onpointercancel = () => { drawing = false; };
+    const clear = () => ctx.clearRect(0, 0, cv.width, cv.height);
+    const reveal = el("button", { class: "sub" }, "こたえを みる");
+    const clr = el("button", { class: "ghost" }, "けす");
+    qBox.replaceChildren(el("div", { class: "prompt" }, q.prompt),
+      el("div", { class: "word" }, q.blank), el("div", {}, `（${q.reading}）`),
+      el("div", { class: "padwrap" }, cv));
+    choices.replaceChildren(clr, reveal);
+    clr.onclick = clear;
+    reveal.onclick = () => {
+      if (locked) return; locked = true;
+      ctx.save(); ctx.globalAlpha = 0.35; ctx.fillStyle = "#e8453c"; ctx.font = "260px 'Hiragino Maru Gothic ProN','Yu Gothic','Noto Sans JP',sans-serif";
+      ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(k.kanji, 150, 160); ctx.restore();
+      msg.textContent = `せいかいは「${k.kanji}」。じぶんの じと くらべて みよう！`; msg.style.color = "var(--ink)";
+      const okB = el("button", { style: "background:var(--ok)" }, "かけた！");
+      const ngB = el("button", { style: "background:var(--ng)" }, "ちがった…");
+      okB.onclick = ngB.onclick = e => { okB.disabled = ngB.disabled = true; resolve(q, e.currentTarget === okB); };
+      choices.replaceChildren(okB, ngB);
+    };
+  }
+  function resolve(q, ok) {
+    const s = m(q.id), k = K[q.id];
+    const o = { ok };
     if (o.ok) {
       s.ok++; s.streak++; combo++; bestCombo = Math.max(bestCombo, combo);
       const dmg = 10 + Math.min(combo, 5) * 2; gained += dmg; monsterHp--; queue.shift();
@@ -167,10 +206,10 @@ function battleScreen(si) {
       msg.textContent = combo > 2 ? "すごい！ ばつぐん！" : "せいかい！ こうげき！";
       msg.style.color = "var(--ok)";
     } else {
-      btn.classList.add("wrong"); s.ng++; s.streak = 0; combo = 0; miss++; hp--;
+      s.ng++; s.streak = 0; combo = 0; miss++; hp--;
       queue.push(queue.shift()); // あとで もういちど
       sfx.ng(); anim(mon, "atk"); setTimeout(() => anim(hero, "hit"), 150); fx("💥", "#e8453c");
-      msg.textContent = `ざんねん… 「${k.word}」は「${k.reading}」だよ`;
+      msg.textContent = q.write ? `ざんねん… 「${k.reading}」は「${k.word}」。もういちど！` : `ざんねん… 「${k.word}」は「${k.reading}」だよ`;
       msg.style.color = "var(--ng)";
     }
     drawTop(); persist();

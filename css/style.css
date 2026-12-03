@@ -52,3 +52,7 @@ input[type=text]{font:inherit;width:100%;padding:.6em;border-radius:12px;border:
 .k small{display:block;font-size:.55rem}
 .k.m0{opacity:.4}.k.m1{border-color:#f5b400}.k.m2{border-color:var(--ok);background:#eafff1}.k.weak{border-color:var(--ng);background:#fff0ee}
 @media (max-width:480px){.q .word{font-size:2.4rem}.map{grid-template-columns:1fr}}
+
+.padwrap{display:flex;justify-content:center;margin:8px 0}
+.pad{width:min(300px,80vw);height:min(300px,80vw);background:#fff;border:3px solid var(--line);border-radius:14px;touch-action:none;
+  background-image:linear-gradient(var(--line) 1px,transparent 1px),linear-gradient(90deg,var(--line) 1px,transparent 1px);background-size:50% 50%;background-position:center}
